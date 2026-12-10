@@ -174,6 +174,9 @@ class KospelDataCoordinator(DataUpdateCoordinator[KospelData]):
             update_interval=timedelta(seconds=scan_interval),
         )
         self.client = client
+        # Last good response per counter block, reused when a single read fails
+        # so total_increasing sensors don't drop to 0 and get counted again.
+        self._last_counters: dict[int, dict[str, Any]] = {}
 
     async def _async_update_data(self) -> KospelData:
         try:
@@ -193,14 +196,17 @@ class KospelDataCoordinator(DataUpdateCoordinator[KospelData]):
         limits = results[0] if not isinstance(results[0], Exception) else {}
         live = results[1] if not isinstance(results[1], Exception) else {}
         temp = results[2] if not isinstance(results[2], Exception) else {}
-        e_daily = results[3] if not isinstance(results[3], Exception) else {}
-        e_totals = results[4] if not isinstance(results[4], Exception) else {}
-        w_daily = results[5] if not isinstance(results[5], Exception) else {}
-        w_totals = results[6] if not isinstance(results[6], Exception) else {}
 
         for i, r in enumerate(results):
             if isinstance(r, Exception):
                 _LOGGER.debug("Fetch %d failed: %s", i, r)
+
+        for i in range(3, 7):
+            if isinstance(results[i], Exception):
+                results[i] = self._last_counters.get(i, {})
+            else:
+                self._last_counters[i] = results[i]
+        e_daily, e_totals, w_daily, w_totals = results[3:7]
 
         if not live and not temp:
             raise UpdateFailed("Core API endpoints failed")
